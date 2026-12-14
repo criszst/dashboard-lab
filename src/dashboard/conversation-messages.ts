@@ -228,6 +228,49 @@ export function highlightConversationText(value: string, query: string): Convers
   return segments.length ? segments : [{ text: value, matched: false }];
 }
 
+export function highlightConversationTextAt(value: string, query: string, occurrenceIndex: number): {
+  segments: ConversationSearchSegment[];
+  matchCount: number;
+} {
+  const normalizedQuery = normalizeHistorySearchText(query);
+  if (!normalizedQuery) return { segments: [{ text: value, matched: false }], matchCount: 0 };
+  const normalizedText = value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
+  let searchOffset = 0;
+  let matchCount = 0;
+  let activeNormalizedRange: { start: number; end: number } | undefined;
+  while (searchOffset <= normalizedText.length - normalizedQuery.length) {
+    const matchIndex = normalizedText.indexOf(normalizedQuery, searchOffset);
+    if (matchIndex < 0) break;
+    if (matchCount === occurrenceIndex) activeNormalizedRange = { start: matchIndex, end: matchIndex + normalizedQuery.length };
+    matchCount += 1;
+    searchOffset = matchIndex + normalizedQuery.length;
+  }
+  if (!activeNormalizedRange) return { segments: [{ text: value, matched: false }], matchCount };
+
+  let normalizedOffset = 0;
+  let sourceStart: number | undefined;
+  let sourceEnd: number | undefined;
+  for (let sourceOffset = 0; sourceOffset < value.length;) {
+    const point = String.fromCodePoint(value.codePointAt(sourceOffset)!);
+    const pointEnd = sourceOffset + point.length;
+    const pointLength = point.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR').length;
+    const normalizedEnd = normalizedOffset + pointLength;
+    if (sourceStart === undefined && normalizedEnd > activeNormalizedRange.start) sourceStart = sourceOffset;
+    if (sourceStart !== undefined && normalizedEnd >= activeNormalizedRange.end) {
+      sourceEnd = pointEnd;
+      break;
+    }
+    normalizedOffset = normalizedEnd;
+    sourceOffset = pointEnd;
+  }
+  if (sourceStart === undefined || sourceEnd === undefined) return { segments: [{ text: value, matched: false }], matchCount };
+  const segments: ConversationSearchSegment[] = [];
+  if (sourceStart > 0) segments.push({ text: value.slice(0, sourceStart), matched: false });
+  segments.push({ text: value.slice(sourceStart, sourceEnd), matched: true });
+  if (sourceEnd < value.length) segments.push({ text: value.slice(sourceEnd), matched: false });
+  return { segments, matchCount };
+}
+
 export function conversationDateMatchesQuery(group: ConversationMessageDateGroup, query: string): boolean {
   const normalizedQuery = normalizeHistorySearchText(query);
   if (!normalizedQuery) return false;

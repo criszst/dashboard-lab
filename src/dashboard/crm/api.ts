@@ -22,7 +22,7 @@ export type CrmCustomerRestore = { id: string; version: number };
 export type CrmFarm = { id: string; organizationId: string; customerId: string; name: string; municipality: string | null; state: string | null; version: number };
 export type CrmContact = { id: string; organizationId: string; customerId: string; ownerMembershipId: string; name: string; phoneE164: string | null; email: string | null; role: string | null; version: number };
 // Create/update tag responses omit organizationId; listTags includes it. Keep it optional and scope writes through the CRM client's selected organization.
-export type CrmTag = { id: string; organizationId?: string; name: string; color: string | null; updatedAt: string };
+export type CrmTag = { id: string; organizationId?: string; name: string; color: string | null; emoji?: string | null; updatedAt: string };
 export type CrmActivity = { id: string; organizationId: string; dealId: string; ownerMembershipId: string; type: "CALL" | "MEETING" | "VISIT" | "FOLLOW_UP" | "TASK"; status: "OPEN" | "DONE" | "CANCELED"; dueAt: string; completedAt: string | null; description: string; notes: string | null; version: number };
 export type CrmDealInteractionType = "NOTE" | "PRODUCT_MENTIONED" | "OFFER_MADE" | "CALL" | "MEETING" | "VISIT" | "FOLLOW_UP_COMPLETED";
 export type CrmDealInteraction = { id: string; organizationId: string; dealId: string; authorMembershipId: string; author: { membershipId: string; userId: string; name: string }; type: CrmDealInteractionType; title: string | null; content: string; productName: string | null; occurredAt: string | null; createdAt: string };

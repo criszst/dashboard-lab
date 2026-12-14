@@ -17,6 +17,7 @@ import {
   getConversationHistoryViewState,
   groupConversationMessagesByDate,
   highlightConversationText,
+  highlightConversationTextAt,
   isConversationTimelineAwayFromLatest,
   isArgumentationPlan,
   findNewConversationDateKeys,
@@ -67,16 +68,23 @@ function messageTime(value: string) {
 
 function FormattedMessage({ content, searchValue, activeOccurrence }: { content: string; searchValue: string; activeOccurrence: number | null }) {
   let occurrence = 0;
+  const compactHighlight = searchValue.trim().length <= 1;
   return <>
     {parseConversationText(content).map((segment, index) => {
-      const parts = highlightConversationText(segment.text, searchValue);
+      const activeParts = compactHighlight
+        ? highlightConversationTextAt(segment.text, searchValue, (activeOccurrence ?? -1) - occurrence)
+        : null;
+      const parts = activeParts?.segments ?? highlightConversationText(segment.text, searchValue);
+      let segmentOccurrence = 0;
+      const renderedParts = parts.map((part, partIndex) => {
+        if (!part.matched) return <span key={partIndex}>{part.text}</span>;
+        const isActive = compactHighlight || occurrence + segmentOccurrence === activeOccurrence;
+        segmentOccurrence += 1;
+        return <mark key={partIndex} data-search-occurrence={isActive ? 'active' : undefined} className={`rounded px-0.5 text-inherit ${isActive ? 'bg-emerald-300 ring-2 ring-emerald-600/40' : 'bg-amber-200'}`}>{part.text}</mark>;
+      });
+      occurrence += activeParts?.matchCount ?? segmentOccurrence;
       return <span key={index} className={segment.bold ? 'font-bold' : segment.italic ? 'italic' : undefined}>
-        {parts.map((part, partIndex) => {
-          if (!part.matched) return <span key={partIndex}>{part.text}</span>;
-          const isActive = occurrence === activeOccurrence;
-          occurrence += 1;
-          return <mark key={partIndex} data-search-occurrence={isActive ? 'active' : undefined} className={`rounded px-0.5 text-inherit ${isActive ? 'bg-emerald-300 ring-2 ring-emerald-600/40' : 'bg-amber-200'}`}>{part.text}</mark>;
-        })}
+        {renderedParts}
       </span>;
     })}
   </>;

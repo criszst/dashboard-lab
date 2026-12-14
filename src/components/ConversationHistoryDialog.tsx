@@ -1,6 +1,6 @@
 import React, { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, ChevronDown, Clock3, Copy, Image as ImageIcon, LoaderCircle, MessageCircle, Mic, RefreshCw, Search, Sparkles, UserRound, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Clock3, Copy, Image as ImageIcon, LoaderCircle, MessageCircle, Mic, RefreshCw, Search, Sparkles, UserRound, X } from 'lucide-react';
 
 import { listConversationMessages } from '../auth/api';
 import { loadConversationImage } from '../dashboard/conversation-image';
@@ -66,14 +66,18 @@ function messageTime(value: string) {
   return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(new Date(value));
 }
 
-function FormattedMessage({ content, searchValue }: { content: string; searchValue: string }) {
+function FormattedMessage({ content, searchValue, activeOccurrence }: { content: string; searchValue: string; activeOccurrence: number | null }) {
+  let occurrence = 0;
   return <>
     {parseConversationText(content).map((segment, index) => {
       const parts = highlightConversationText(segment.text, searchValue);
       return <span key={index} className={segment.bold ? 'font-bold' : segment.italic ? 'italic' : undefined}>
-        {parts.map((part, partIndex) => part.matched
-          ? <mark key={partIndex} className="rounded bg-amber-200 px-0.5 text-inherit">{part.text}</mark>
-          : <span key={partIndex}>{part.text}</span>)}
+        {parts.map((part, partIndex) => {
+          if (!part.matched) return <span key={partIndex}>{part.text}</span>;
+          const isActive = occurrence === activeOccurrence;
+          occurrence += 1;
+          return <mark key={partIndex} data-search-occurrence={isActive ? 'active' : undefined} className={`rounded px-0.5 text-inherit ${isActive ? 'bg-emerald-300 ring-2 ring-emerald-600/40' : 'bg-amber-200'}`}>{part.text}</mark>;
+        })}
       </span>;
     })}
   </>;
@@ -86,8 +90,8 @@ function latestMessageDateTime(group: ConversationMessageDateGroup): string {
   return `${date} às ${messageTime(latest)}`;
 }
 
-function ConversationImage({ message, accessToken, organizationId }: {
-  message: ConversationMessage; accessToken?: string; organizationId?: string;
+function ConversationImage({ message, accessToken, organizationId, searchValue, activeOccurrence }: {
+  message: ConversationMessage; accessToken?: string; organizationId?: string; searchValue: string; activeOccurrence: number | null;
 }) {
   const imageContainerRef = useRef<HTMLDivElement>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -144,7 +148,7 @@ function ConversationImage({ message, accessToken, organizationId }: {
     {state === 'ready' && imageUrl && <button type="button" onClick={() => setExpanded(true)} aria-label="Ampliar imagem" className="block max-w-full overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
       <img src={imageUrl} alt={message.caption || 'Imagem da conversa'} className="max-h-64 max-w-full object-contain" onError={() => setState('error')} />
     </button>}
-    {message.caption && <p className="mt-2 break-words text-sm leading-6 [overflow-wrap:anywhere]">{message.caption}</p>}
+    {message.caption && <p className="mt-2 break-words text-sm leading-6 [overflow-wrap:anywhere]"><FormattedMessage content={message.caption} searchValue={searchValue} activeOccurrence={activeOccurrence} /></p>}
     {expanded && imageUrl && <div role="dialog" aria-modal="true" aria-label="Imagem ampliada" className="fixed inset-0 z-[var(--layer-modal)] flex items-center justify-center bg-slate-950/90 p-4" onClick={() => setExpanded(false)}>
       <button type="button" aria-label="Fechar imagem" onClick={() => setExpanded(false)} className="absolute right-4 top-4 rounded-full bg-white p-2 text-slate-900"><X className="h-5 w-5" /></button>
       <img src={imageUrl} alt={message.caption || 'Imagem da conversa'} className="max-h-[90vh] max-w-[95vw] object-contain" onClick={(event) => event.stopPropagation()} />
@@ -152,7 +156,7 @@ function ConversationImage({ message, accessToken, organizationId }: {
   </div>;
 }
 
-const MessageBubble = React.memo(function MessageBubble({ message, name, searchValue, searchMatch, position, total, accessToken, organizationId }: { message: ConversationMessage; name: string; searchValue: string; searchMatch: boolean; position: number; total: number; accessToken?: string; organizationId?: string }) {
+const MessageBubble = React.memo(function MessageBubble({ message, name, searchValue, searchMatch, activeOccurrence, position, total, accessToken, organizationId }: { message: ConversationMessage; name: string; searchValue: string; searchMatch: boolean; activeOccurrence: number | null; position: number; total: number; accessToken?: string; organizationId?: string }) {
   const collaborator = message.author === 'COLLABORATOR';
   const audio = message.messageType === 'AUDIO';
   const image = message.messageType === 'IMAGE';
@@ -177,8 +181,8 @@ const MessageBubble = React.memo(function MessageBubble({ message, name, searchV
           <span>{collaborator ? name : 'Agent Ceruti'}</span>
         </div>
         {audio && <div aria-label="Áudio transcrito" className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600"><Mic className="h-3 w-3" aria-hidden="true" />Áudio transcrito</div>}
-        {image ? <ConversationImage message={message} accessToken={accessToken} organizationId={organizationId} />
-          : <p className="break-words text-sm leading-6 [overflow-wrap:anywhere] [white-space:pre-wrap]">{audio && message.transcription == null ? 'Transcrição indisponível' : <FormattedMessage content={visibleText} searchValue={searchValue} />}</p>}
+        {image ? <ConversationImage message={message} accessToken={accessToken} organizationId={organizationId} searchValue={searchValue} activeOccurrence={activeOccurrence} />
+          : <p className="break-words text-sm leading-6 [overflow-wrap:anywhere] [white-space:pre-wrap]">{audio && message.transcription == null ? 'Transcrição indisponível' : <FormattedMessage content={visibleText} searchValue={searchValue} activeOccurrence={activeOccurrence} />}</p>}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           {copyablePlan && <button type="button" onClick={() => void copyMessage()} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-slate-500 transition hover:bg-white/70 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 sm:min-h-7" aria-label="Copiar plano de argumentação">
             {copyState === 'copied' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -228,6 +232,7 @@ export function ConversationHistoryPanel({
   const pendingSearchTargetRef = useRef<{ dateKey: string; messageId: string } | null>(null);
   const [searchJumpRevision, setSearchJumpRevision] = useState(0);
   const [searchTargetIndex, setSearchTargetIndex] = useState<number | null>(null);
+  const [searchCursor, setSearchCursor] = useState<{ query: string; index: number }>({ query: '', index: 0 });
   const messageCount = groups.reduce((total, group) => total + group.messages.length, 0);
   const deferredSearchValue = useDeferredValue(searchValue);
   const searchIndex = useMemo(() => {
@@ -247,6 +252,28 @@ export function ConversationHistoryPanel({
     }
     return { availableGroups, messageIdsByDate, matchCounts };
   }, [deferredSearchValue, groups]);
+  const searchOccurrences = useMemo(() => {
+    const query = deferredSearchValue.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR').trim();
+    if (!query) return [] as Array<{ dateKey: string; messageId: string; messageIndex: number; occurrenceInMessage: number }>;
+    const results: Array<{ dateKey: string; messageId: string; messageIndex: number; occurrenceInMessage: number }> = [];
+    for (const group of groups) {
+      for (const [messageIndex, message] of group.messages.entries()) {
+        const text = conversationMessageText(message).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
+        let from = 0;
+        let occurrenceInMessage = 0;
+        while (from <= text.length - query.length) {
+          const found = text.indexOf(query, from);
+          if (found < 0) break;
+          results.push({ dateKey: group.dateKey, messageId: message.id, messageIndex, occurrenceInMessage });
+          occurrenceInMessage += 1;
+          from = found + query.length;
+        }
+      }
+    }
+    return results;
+  }, [deferredSearchValue, groups]);
+  const activeSearchIndex = searchCursor.query === deferredSearchValue ? Math.min(searchCursor.index, Math.max(0, searchOccurrences.length - 1)) : 0;
+  const activeOccurrence = searchOccurrences[activeSearchIndex];
   const availableGroups = searchIndex.availableGroups;
   const selectedGroup = availableGroups.find((group) => group.dateKey === activeDateKey) ?? availableGroups.at(-1);
   const lastSelectedDateRef = useRef(selectedGroup?.dateKey ?? '');
@@ -343,6 +370,10 @@ export function ConversationHistoryPanel({
     return () => observer.disconnect();
   }, [selectedGroup?.dateKey, selectedMessages, timelineRef, virtualRange.end, virtualRange.start]);
   useLayoutEffect(() => {
+    if (deferredSearchValue !== searchValue || !activeOccurrence || activeOccurrence.dateKey === selectedGroup?.dateKey) return;
+    onJumpToDate(activeOccurrence.dateKey);
+  }, [activeOccurrence, deferredSearchValue, onJumpToDate, searchValue, selectedGroup?.dateKey]);
+  useLayoutEffect(() => {
     if (lastSelectedDateRef.current === (selectedGroup?.dateKey ?? '')) return;
     lastSelectedDateRef.current = selectedGroup?.dateKey ?? '';
     lastSearchScrollRef.current = '';
@@ -367,9 +398,10 @@ export function ConversationHistoryPanel({
       setSearchTargetIndex(null);
       return;
     }
-    const searchKey = `${selectedGroup.dateKey}:${deferredSearchValue}`;
+    const targetOccurrence = activeOccurrence?.dateKey === selectedGroup.dateKey ? activeOccurrence : searchOccurrences.find((match) => match.dateKey === selectedGroup.dateKey);
+    const searchKey = `${selectedGroup.dateKey}:${deferredSearchValue}:${targetOccurrence?.messageId ?? ''}:${targetOccurrence?.occurrenceInMessage ?? 0}`;
     if (lastSearchScrollRef.current === searchKey) return;
-    const targetIndex = selectedMessages.findIndex((message) => selectedMatchIds.has(message.id));
+    const targetIndex = targetOccurrence ? targetOccurrence.messageIndex : selectedMessages.findIndex((message) => selectedMatchIds.has(message.id));
     const timeline = timelineRef?.current;
     if (targetIndex < 0 || !timeline) return;
     lastSearchScrollRef.current = searchKey;
@@ -380,7 +412,7 @@ export function ConversationHistoryPanel({
     timeline.scrollTop = estimatedTop;
     setTimelineViewport((current) => ({ ...current, top: estimatedTop }));
     setSearchJumpRevision((revision) => revision + 1);
-  }, [deferredSearchValue, rowOffsets, searchValue, selectedGroup, selectedMatchIds, selectedMessages, timelineRef, timelineViewport.listTop]);
+  }, [activeOccurrence, deferredSearchValue, rowOffsets, searchOccurrences, searchValue, selectedGroup, selectedMatchIds, selectedMessages, timelineRef, timelineViewport.listTop]);
   useLayoutEffect(() => {
     const pending = pendingSearchTargetRef.current;
     const timeline = timelineRef?.current;
@@ -407,13 +439,27 @@ export function ConversationHistoryPanel({
     timeline.scrollTop = exactTop;
     setTimelineViewport((current) => ({ ...current, top: exactTop }));
   }, [searchJumpRevision, rowMeasurementVersion, searchTargetIndex, selectedGroup?.dateKey, timelineRef, timelineViewport.top, virtualRange.end, virtualRange.start]);
+  const moveSearch = (direction: -1 | 1) => {
+    if (!searchOccurrences.length) return;
+    const nextIndex = (activeSearchIndex + direction + searchOccurrences.length) % searchOccurrences.length;
+    const next = searchOccurrences[nextIndex];
+    setSearchCursor({ query: deferredSearchValue, index: nextIndex });
+    if (next.dateKey !== selectedGroup?.dateKey) onJumpToDate(next.dateKey);
+  };
   const search = <div className="min-w-0">
-    <label className="relative block min-w-0">
-      <span className="sr-only">Buscar mensagem ou data nas mensagens carregadas</span>
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-      <input value={searchValue} onChange={(event) => onSearchChange(event.target.value)} type="search" placeholder="Buscar mensagem..." className="w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-9 text-xs text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100" />
-      {searchValue && <button type="button" onClick={() => onSearchChange('')} aria-label="Limpar busca" className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
-    </label>
+    <div className="flex min-w-0 items-center rounded-xl border border-emerald-200 bg-white shadow-sm transition focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-100">
+      <label className="relative min-w-0 flex-1">
+        <span className="sr-only">Buscar mensagem ou data nas mensagens carregadas</span>
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-700" aria-hidden="true" />
+        <input value={searchValue} onChange={(event) => onSearchChange(event.target.value)} type="search" placeholder="Buscar mensagem..." className="w-full min-w-0 rounded-l-xl bg-transparent py-2.5 pl-9 pr-2 text-xs text-slate-700 outline-none placeholder:text-slate-400" />
+      </label>
+      {searchValue.trim() && <div className="flex shrink-0 items-center gap-0.5 pr-1">
+        <span aria-live="polite" aria-atomic="true" className="min-w-[2.5rem] text-center text-[10px] font-semibold tabular-nums text-slate-500">{searchOccurrences.length ? `${activeSearchIndex + 1}/${searchOccurrences.length}` : '0/0'}</span>
+        <button type="button" onClick={() => moveSearch(-1)} disabled={!searchOccurrences.length} aria-label="Resultado anterior" title="Resultado anterior" className="flex h-8 w-7 items-center justify-center rounded-lg text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:text-slate-300"><ChevronUp className="h-4 w-4" aria-hidden="true" /></button>
+        <button type="button" onClick={() => moveSearch(1)} disabled={!searchOccurrences.length} aria-label="Próximo resultado" title="Próximo resultado" className="flex h-8 w-7 items-center justify-center rounded-lg text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:text-slate-300"><ChevronDown className="h-4 w-4" aria-hidden="true" /></button>
+        <button type="button" onClick={() => onSearchChange('')} aria-label="Limpar busca" className="flex h-8 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
+      </div>}
+    </div>
     <p className="mt-1.5 px-1 text-[10px] leading-4 text-slate-400">Busca em mensagens e datas já carregadas.</p>
   </div>;
   const dateFilter = <label className="block min-w-0">
@@ -529,7 +575,7 @@ export function ConversationHistoryPanel({
                     {visibleMessages.map((message, visibleIndex) => {
                       const position = virtualRange.start + visibleIndex;
                       return <div key={message.id} data-message-index={position} data-message-id={message.id} className="pb-3 sm:pb-4">
-                        <MessageBubble message={message} name={formatFullName(member.name)} searchValue={deferredSearchValue} searchMatch={selectedMatchIds?.has(message.id) ?? false} position={position + 1} total={selectedMessages.length} accessToken={accessToken} organizationId={organizationId} />
+                        <MessageBubble message={message} name={formatFullName(member.name)} searchValue={deferredSearchValue} searchMatch={selectedMatchIds?.has(message.id) ?? false} activeOccurrence={activeOccurrence?.messageId === message.id ? activeOccurrence.occurrenceInMessage : null} position={position + 1} total={selectedMessages.length} accessToken={accessToken} organizationId={organizationId} />
                       </div>;
                     })}
                     <div aria-hidden="true" style={{ height: virtualRange.bottom }} />

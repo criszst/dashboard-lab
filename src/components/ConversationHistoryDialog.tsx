@@ -24,7 +24,6 @@ import {
   mergeConversationMessagePages,
   orderConversationDateGroupsForNavigation,
   parseConversationText,
-  searchConversationMessages,
   setConversationHistoryViewState,
   scrollTopAfterPrepending,
   refreshConversationMessagePages,
@@ -235,51 +234,56 @@ export function ConversationHistoryPanel({
   const [searchCursor, setSearchCursor] = useState<{ query: string; index: number }>({ query: '', index: 0 });
   const messageCount = groups.reduce((total, group) => total + group.messages.length, 0);
   const deferredSearchValue = useDeferredValue(searchValue);
-  const searchIndex = useMemo(() => {
-    const normalizedQuery = deferredSearchValue.trim();
+  const searchModel = useMemo(() => {
+    const normalizedQuery = deferredSearchValue.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR').trim();
     const availableGroups: ConversationMessageDateGroup[] = [];
     const messageIdsByDate = new Map<string, Set<string>>();
     const matchCounts = new Map<string, number>();
+    const matches: Array<{ dateKey: string; messageId: string; messageIndex: number; count: number }> = [];
+    let totalOccurrences = 0;
     for (const group of groups) {
       if (!normalizedQuery) {
         availableGroups.push(group);
         continue;
       }
-      const matches = searchConversationMessages(group.messages, normalizedQuery);
-      matchCounts.set(group.dateKey, matches.length);
-      messageIdsByDate.set(group.dateKey, new Set(matches.map((message) => message.id)));
-      if (matches.length > 0 || conversationDateMatchesQuery(group, normalizedQuery)) availableGroups.push(group);
-    }
-    return { availableGroups, messageIdsByDate, matchCounts };
-  }, [deferredSearchValue, groups]);
-  const searchOccurrences = useMemo(() => {
-    const query = deferredSearchValue.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR').trim();
-    if (!query) return [] as Array<{ dateKey: string; messageId: string; messageIndex: number; occurrenceInMessage: number }>;
-    const results: Array<{ dateKey: string; messageId: string; messageIndex: number; occurrenceInMessage: number }> = [];
-    for (const group of groups) {
+      const matchingIds = new Set<string>();
       for (const [messageIndex, message] of group.messages.entries()) {
         const text = conversationMessageText(message).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR');
         let from = 0;
-        let occurrenceInMessage = 0;
-        while (from <= text.length - query.length) {
-          const found = text.indexOf(query, from);
+        let count = 0;
+        while (from <= text.length - normalizedQuery.length) {
+          const found = text.indexOf(normalizedQuery, from);
           if (found < 0) break;
-          results.push({ dateKey: group.dateKey, messageId: message.id, messageIndex, occurrenceInMessage });
-          occurrenceInMessage += 1;
-          from = found + query.length;
+          count += 1;
+          from = found + normalizedQuery.length;
         }
+        if (!count) continue;
+        matchingIds.add(message.id);
+        matches.push({ dateKey: group.dateKey, messageId: message.id, messageIndex, count });
+        totalOccurrences += count;
       }
+      matchCounts.set(group.dateKey, matchingIds.size);
+      messageIdsByDate.set(group.dateKey, matchingIds);
+      if (matchingIds.size > 0 || conversationDateMatchesQuery(group, normalizedQuery)) availableGroups.push(group);
     }
-    return results;
+    return { availableGroups, messageIdsByDate, matchCounts, matches, totalOccurrences };
   }, [deferredSearchValue, groups]);
-  const activeSearchIndex = searchCursor.query === deferredSearchValue ? Math.min(searchCursor.index, Math.max(0, searchOccurrences.length - 1)) : 0;
-  const activeOccurrence = searchOccurrences[activeSearchIndex];
-  const availableGroups = searchIndex.availableGroups;
+  const activeSearchIndex = searchCursor.query === deferredSearchValue ? Math.min(searchCursor.index, Math.max(0, searchModel.totalOccurrences - 1)) : 0;
+  const findOccurrence = (index: number) => {
+    let offset = index;
+    for (const match of searchModel.matches) {
+      if (offset < match.count) return { ...match, occurrenceInMessage: offset };
+      offset -= match.count;
+    }
+    return undefined;
+  };
+  const activeOccurrence = findOccurrence(activeSearchIndex);
+  const availableGroups = searchModel.availableGroups;
   const selectedGroup = availableGroups.find((group) => group.dateKey === activeDateKey) ?? availableGroups.at(-1);
   const lastSelectedDateRef = useRef(selectedGroup?.dateKey ?? '');
   const navigationGroups = orderConversationDateGroupsForNavigation(availableGroups);
   const selectedMessages = selectedGroup?.messages ?? [];
-  const selectedMatchIds = selectedGroup ? searchIndex.messageIdsByDate.get(selectedGroup.dateKey) : undefined;
+  const selectedMatchIds = selectedGroup ? searchModel.messageIdsByDate.get(selectedGroup.dateKey) : undefined;
   const rowOffsets = useMemo(() => {
     const offsets = [0];
     for (const message of selectedMessages) offsets.push(offsets.at(-1)! + (rowHeightsRef.current.get(message.id) ?? 152));
@@ -398,7 +402,10 @@ export function ConversationHistoryPanel({
       setSearchTargetIndex(null);
       return;
     }
-    const targetOccurrence = activeOccurrence?.dateKey === selectedGroup.dateKey ? activeOccurrence : searchOccurrences.find((match) => match.dateKey === selectedGroup.dateKey);
+    const targetOccurrence = activeOccurrence?.dateKey === selectedGroup.dateKey ? activeOccurrence : (() => {
+      const match = searchModel.matches.find((item) => item.dateKey === selectedGroup.dateKey);
+      return match ? { ...match, occurrenceInMessage: 0 } : undefined;
+    })();
     const searchKey = `${selectedGroup.dateKey}:${deferredSearchValue}:${targetOccurrence?.messageId ?? ''}:${targetOccurrence?.occurrenceInMessage ?? 0}`;
     if (lastSearchScrollRef.current === searchKey) return;
     const targetIndex = targetOccurrence ? targetOccurrence.messageIndex : selectedMessages.findIndex((message) => selectedMatchIds.has(message.id));
@@ -412,7 +419,7 @@ export function ConversationHistoryPanel({
     timeline.scrollTop = estimatedTop;
     setTimelineViewport((current) => ({ ...current, top: estimatedTop }));
     setSearchJumpRevision((revision) => revision + 1);
-  }, [activeOccurrence, deferredSearchValue, rowOffsets, searchOccurrences, searchValue, selectedGroup, selectedMatchIds, selectedMessages, timelineRef, timelineViewport.listTop]);
+  }, [activeOccurrence, deferredSearchValue, rowOffsets, searchModel.matches, searchValue, selectedGroup, selectedMatchIds, selectedMessages, timelineRef, timelineViewport.listTop]);
   useLayoutEffect(() => {
     const pending = pendingSearchTargetRef.current;
     const timeline = timelineRef?.current;
@@ -440,9 +447,10 @@ export function ConversationHistoryPanel({
     setTimelineViewport((current) => ({ ...current, top: exactTop }));
   }, [searchJumpRevision, rowMeasurementVersion, searchTargetIndex, selectedGroup?.dateKey, timelineRef, timelineViewport.top, virtualRange.end, virtualRange.start]);
   const moveSearch = (direction: -1 | 1) => {
-    if (!searchOccurrences.length) return;
-    const nextIndex = (activeSearchIndex + direction + searchOccurrences.length) % searchOccurrences.length;
-    const next = searchOccurrences[nextIndex];
+    if (!searchModel.totalOccurrences) return;
+    const nextIndex = (activeSearchIndex + direction + searchModel.totalOccurrences) % searchModel.totalOccurrences;
+    const next = findOccurrence(nextIndex);
+    if (!next) return;
     setSearchCursor({ query: deferredSearchValue, index: nextIndex });
     if (next.dateKey !== selectedGroup?.dateKey) onJumpToDate(next.dateKey);
   };
@@ -451,14 +459,9 @@ export function ConversationHistoryPanel({
       <label className="relative min-w-0 flex-1">
         <span className="sr-only">Buscar mensagem ou data nas mensagens carregadas</span>
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-700" aria-hidden="true" />
-        <input value={searchValue} onChange={(event) => onSearchChange(event.target.value)} type="search" placeholder="Buscar mensagem..." className="w-full min-w-0 rounded-l-xl bg-transparent py-2.5 pl-9 pr-2 text-xs text-slate-700 outline-none placeholder:text-slate-400" />
+        <input value={searchValue} onChange={(event) => onSearchChange(event.target.value)} type="text" placeholder="Buscar mensagem..." className="w-full min-w-0 rounded-l-xl bg-transparent py-2.5 pl-9 pr-2 text-xs text-slate-700 outline-none placeholder:text-slate-400" />
       </label>
-      {searchValue.trim() && <div className="flex shrink-0 items-center gap-0.5 pr-1">
-        <span aria-live="polite" aria-atomic="true" className="min-w-[2.5rem] text-center text-[10px] font-semibold tabular-nums text-slate-500">{searchOccurrences.length ? `${activeSearchIndex + 1}/${searchOccurrences.length}` : '0/0'}</span>
-        <button type="button" onClick={() => moveSearch(-1)} disabled={!searchOccurrences.length} aria-label="Resultado anterior" title="Resultado anterior" className="flex h-8 w-7 items-center justify-center rounded-lg text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:text-slate-300"><ChevronUp className="h-4 w-4" aria-hidden="true" /></button>
-        <button type="button" onClick={() => moveSearch(1)} disabled={!searchOccurrences.length} aria-label="Próximo resultado" title="Próximo resultado" className="flex h-8 w-7 items-center justify-center rounded-lg text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:text-slate-300"><ChevronDown className="h-4 w-4" aria-hidden="true" /></button>
-        <button type="button" onClick={() => onSearchChange('')} aria-label="Limpar busca" className="flex h-8 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
-      </div>}
+      {searchValue && <button type="button" onClick={() => onSearchChange('')} aria-label="Limpar busca" className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
     <p className="mt-1.5 px-1 text-[10px] leading-4 text-slate-400">Busca em mensagens e datas já carregadas.</p>
   </div>;
@@ -506,7 +509,7 @@ export function ConversationHistoryPanel({
                 {navigationGroups.map((group, index) => {
                   const active = selectedGroup?.dateKey === group.dateKey;
                   const hasNewMessages = newMessageDateKeys.includes(group.dateKey);
-                  const matchedMessages = searchIndex.matchCounts.get(group.dateKey) ?? 0;
+                  const matchedMessages = searchModel.matchCounts.get(group.dateKey) ?? 0;
                   return <React.Fragment key={group.dateKey}>
                     {index === 1 && navigationGroups[0]?.label.startsWith('Hoje,') && <div role="separator" aria-label="Dias anteriores" className="flex items-center gap-2 py-3 text-[10px] font-bold uppercase tracking-wider text-slate-400"><span className="h-px flex-1 bg-slate-200" />Dias anteriores<span className="h-px flex-1 bg-slate-200" /></div>}
                     <button type="button" aria-current={active ? 'location' : undefined} onClick={() => onJumpToDate(group.dateKey)} className={`mb-2.5 flex min-h-[68px] w-full items-center gap-3 rounded-2xl border px-3 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${hasNewMessages ? 'border-emerald-300 bg-emerald-50/50' : active ? 'border-emerald-600 bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-100' : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:shadow-sm'}`}>
@@ -528,6 +531,11 @@ export function ConversationHistoryPanel({
         </aside>
 
         <main className="relative flex min-h-0 min-w-0 flex-col bg-slate-50">
+          {searchValue.trim() && <div role="group" aria-label="Navegação dos resultados da busca" className="absolute right-5 top-4 z-10 flex items-center gap-1 rounded-xl border border-emerald-200 bg-white/95 px-2 py-1.5 shadow-md backdrop-blur-sm">
+            <span aria-live="polite" aria-atomic="true" className="min-w-[3.5rem] px-1 text-center text-xs font-semibold tabular-nums text-slate-600">{searchModel.totalOccurrences ? `${activeSearchIndex + 1}/${searchModel.totalOccurrences}` : '0/0'}</span>
+            <button type="button" onClick={() => moveSearch(-1)} disabled={!searchModel.totalOccurrences} aria-label="Resultado anterior" title="Resultado anterior" className="flex h-8 w-8 items-center justify-center rounded-lg text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:text-slate-300"><ChevronUp className="h-4 w-4" aria-hidden="true" /></button>
+            <button type="button" onClick={() => moveSearch(1)} disabled={!searchModel.totalOccurrences} aria-label="Próximo resultado" title="Próximo resultado" className="flex h-8 w-8 items-center justify-center rounded-lg text-emerald-800 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:text-slate-300"><ChevronDown className="h-4 w-4" aria-hidden="true" /></button>
+          </div>}
           <div className="flex shrink-0 flex-col gap-3 border-b border-slate-200/80 bg-white px-4 py-3 md:hidden">
             {dateFilter}
             {search}

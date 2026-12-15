@@ -15,6 +15,7 @@ import {
   isArgumentationPlan,
   parseConversationText,
   searchConversationMessages,
+  searchConversationGroupsAsync,
   setConversationHistoryViewState,
   mergeConversationMessagePages,
   orderConversationDateGroupsForNavigation,
@@ -335,6 +336,38 @@ test('searches messages and date labels across all loaded days', () => {
   assert.deepEqual(filterConversationDateGroupsBySearch(groups, '01 de setembro').map((group) => group.dateKey), ['2026-09-01']);
   assert.deepEqual(filterConversationDateGroupsBySearch(groups, '01/09/2026').map((group) => group.dateKey), ['2026-09-01']);
   assert.deepEqual(filterConversationDateGroupsBySearch(groups, '').map((group) => group.dateKey), ['2026-09-01', '2026-10-08']);
+});
+
+test('searches large conversation histories in batches and yields to the event loop', async () => {
+  let yields = 0;
+  const messages = Array.from({ length: 105 }, (_, index) => message(
+    `bulk-${index}`, 'COLLABORATOR', 'banana', '2026-10-07T12:00:00.000Z',
+  ));
+  const groups = groupConversationMessagesByDate(messages, new Date('2026-10-08T18:00:00.000Z'));
+  const result = await searchConversationGroupsAsync(groups, 'a', {
+    batchSize: 10,
+    yieldToEventLoop: async () => { yields += 1; },
+  });
+
+  assert.equal(result.query, 'a');
+  assert.equal(result.totalOccurrences, 315);
+  assert.equal(result.matches.length, 105);
+  assert.equal(result.matchCounts.get(groups[0].dateKey), 105);
+  assert.deepEqual(result.availableGroups.map((group) => group.dateKey), [groups[0].dateKey]);
+  assert.ok(yields >= 10);
+});
+
+test('cancels an outdated batched conversation search between chunks', async () => {
+  const controller = new AbortController();
+  const groups = groupConversationMessagesByDate(Array.from({ length: 40 }, (_, index) => message(
+    `cancel-${index}`, 'COLLABORATOR', 'banana', '2026-10-07T12:00:00.000Z',
+  )), new Date('2026-10-08T18:00:00.000Z'));
+
+  await assert.rejects(searchConversationGroupsAsync(groups, 'a', {
+    batchSize: 5,
+    signal: controller.signal,
+    yieldToEventLoop: async () => { controller.abort(); },
+  }), (error: unknown) => error instanceof Error && error.name === 'AbortError');
 });
 
 test('identifies only an Agent message with the full canonical three-argument plan structure', () => {

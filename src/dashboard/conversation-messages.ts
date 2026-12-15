@@ -184,6 +184,104 @@ export function searchConversationMessages(messages: readonly ConversationMessag
   return messages.filter((message) => normalizeHistorySearchText(conversationMessageText(message)).includes(normalizedQuery));
 }
 
+export interface ConversationSearchModel {
+  query: string;
+  availableGroups: ConversationMessageDateGroup[];
+  messageIdsByDate: Map<string, Set<string>>;
+  matchCounts: Map<string, number>;
+  matches: Array<{ dateKey: string; messageId: string; messageIndex: number; count: number }>;
+  totalOccurrences: number;
+}
+
+export interface ConversationSearchOptions {
+  signal?: AbortSignal;
+  batchSize?: number;
+  yieldToEventLoop?: () => Promise<void>;
+}
+
+function throwIfSearchAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return;
+  const error = new Error('A busca foi cancelada.');
+  error.name = 'AbortError';
+  throw error;
+}
+
+function* conversationSearchSteps(
+  groups: readonly ConversationMessageDateGroup[],
+  query: string,
+): Generator<void, ConversationSearchModel, void> {
+  const normalizedQuery = normalizeHistorySearchText(query);
+  const model: ConversationSearchModel = {
+    query,
+    availableGroups: [],
+    messageIdsByDate: new Map(),
+    matchCounts: new Map(),
+    matches: [],
+    totalOccurrences: 0,
+  };
+
+  for (const group of groups) {
+    if (!normalizedQuery) {
+      model.availableGroups.push(group);
+      continue;
+    }
+    const matchingIds = new Set<string>();
+    for (const [messageIndex, message] of group.messages.entries()) {
+      const text = normalizeHistorySearchText(conversationMessageText(message));
+      let from = 0;
+      let count = 0;
+      while (from <= text.length - normalizedQuery.length) {
+        const found = text.indexOf(normalizedQuery, from);
+        if (found < 0) break;
+        count += 1;
+        from = found + normalizedQuery.length;
+      }
+      if (count) {
+        matchingIds.add(message.id);
+        model.matches.push({ dateKey: group.dateKey, messageId: message.id, messageIndex, count });
+        model.totalOccurrences += count;
+      }
+      yield;
+    }
+    model.matchCounts.set(group.dateKey, matchingIds.size);
+    model.messageIdsByDate.set(group.dateKey, matchingIds);
+    if (matchingIds.size > 0 || conversationDateMatchesQuery(group, normalizedQuery)) model.availableGroups.push(group);
+  }
+  return model;
+}
+
+export function searchConversationGroups(
+  groups: readonly ConversationMessageDateGroup[],
+  query: string,
+): ConversationSearchModel {
+  const steps = conversationSearchSteps(groups, query);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+export async function searchConversationGroupsAsync(
+  groups: readonly ConversationMessageDateGroup[],
+  query: string,
+  options: ConversationSearchOptions = {},
+): Promise<ConversationSearchModel> {
+  const steps = conversationSearchSteps(groups, query);
+  const batchSize = Math.max(1, options.batchSize ?? 8);
+  const yieldToEventLoop = options.yieldToEventLoop ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  let processed = 0;
+  throwIfSearchAborted(options.signal);
+  while (true) {
+    throwIfSearchAborted(options.signal);
+    const step = steps.next();
+    if (step.done) return step.value;
+    processed += 1;
+    if (processed < batchSize) continue;
+    processed = 0;
+    await yieldToEventLoop();
+    throwIfSearchAborted(options.signal);
+  }
+}
+
 export interface ConversationSearchSegment {
   text: string;
   matched: boolean;

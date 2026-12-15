@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronUp, Clock3, Copy, Image as ImageIcon, Loader
 
 import { listConversationMessages } from '../auth/api';
 import { loadConversationImage } from '../dashboard/conversation-image';
+import { searchConversationGroupsOffThread } from '../dashboard/conversation-search';
 import { formatFullName, getInitials } from '../dashboard/user-name';
 import { dashboardDataCache } from '../dashboard/cache';
 import { dashboardKeys } from '../dashboard/keys';
@@ -25,7 +26,6 @@ import {
   orderConversationDateGroupsForNavigation,
   parseConversationText,
   searchConversationGroups,
-  searchConversationGroupsAsync,
   setConversationHistoryViewState,
   scrollTopAfterPrepending,
   refreshConversationMessagePages,
@@ -71,6 +71,9 @@ function messageTime(value: string) {
 function FormattedMessage({ content, searchValue, activeOccurrence }: { content: string; searchValue: string; activeOccurrence: number | null }) {
   let occurrence = 0;
   const compactHighlight = searchValue.trim().length <= 1;
+  if (compactHighlight && activeOccurrence === null) {
+    return <>{parseConversationText(content).map((segment, index) => <span key={index} className={segment.bold ? 'font-bold' : segment.italic ? 'italic' : undefined}>{segment.text}</span>)}</>;
+  }
   return <>
     {parseConversationText(content).map((segment, index) => {
       const activeParts = compactHighlight
@@ -258,7 +261,7 @@ export function ConversationHistoryPanel({
   useEffect(() => {
     if (!useAsyncSearch) return;
     const controller = new AbortController();
-    void searchConversationGroupsAsync(groups, deferredSearchValue, { signal: controller.signal })
+    void searchConversationGroupsOffThread(groups, deferredSearchValue, controller.signal)
       .then((model) => setAsyncSearchState({ groups, model }))
       .catch((error: unknown) => {
         if (!(error instanceof Error) || error.name !== 'AbortError') console.error('Falha ao pesquisar histórico de conversas.', error);

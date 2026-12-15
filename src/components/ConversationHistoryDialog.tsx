@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronUp, Clock3, Copy, Image as ImageIcon, Loader
 
 import { listConversationMessages } from '../auth/api';
 import { loadConversationImage } from '../dashboard/conversation-image';
-import { searchConversationGroupsOffThread } from '../dashboard/conversation-search';
+import { disposeConversationSearchWorker, searchConversationGroupsOffThread } from '../dashboard/conversation-search';
 import { formatFullName, getInitials } from '../dashboard/user-name';
 import { dashboardDataCache } from '../dashboard/cache';
 import { dashboardKeys } from '../dashboard/keys';
@@ -268,6 +268,7 @@ export function ConversationHistoryPanel({
       });
     return () => controller.abort();
   }, [deferredSearchValue, groups, useAsyncSearch]);
+  useEffect(() => () => disposeConversationSearchWorker(groups), [groups]);
   const currentAsyncModel = useAsyncSearch && asyncSearchState?.groups === groups && asyncSearchState.model.query === deferredSearchValue
     ? asyncSearchState.model
     : null;

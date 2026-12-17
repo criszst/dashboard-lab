@@ -103,8 +103,9 @@ export class DashboardDataCache {
       }
     }
     const normalizedRequest = request.then((data) => {
-      if (generation !== this.generation) return data;
-      const invalidatedDuringFetch = this.entries.get(id)?.entry.revision !== revision;
+      const currentEntry = this.entries.get(id)?.entry;
+      if (generation !== this.generation || currentEntry !== entry) return data;
+      const invalidatedDuringFetch = currentEntry.revision !== revision;
       this.write<T>(key, () => ({ data, error: undefined, updatedAt: this.now(), isFetching: false, isInvalidated: invalidatedDuringFetch }));
       if (invalidatedDuringFetch) {
         const current = this.entries.get(id)?.entry;
@@ -113,7 +114,9 @@ export class DashboardDataCache {
       }
       return data;
     }).catch((error: unknown) => {
-      if (generation === this.generation) this.write<T>(key, (current) => ({ ...current, error, isFetching: false }));
+      if (generation === this.generation && this.entries.get(id)?.entry === entry) {
+        this.write<T>(key, (current) => ({ ...current, error, isFetching: false }));
+      }
       throw error;
     }).finally(() => {
       const current = this.entries.get(id)?.entry;
@@ -140,6 +143,18 @@ export class DashboardDataCache {
     }
     if (changed) this.emit();
     for (const { key, entry } of refetch) void this.fetch(key, entry.loader!, true, entry.sharedRequestKey).catch(() => undefined);
+  }
+
+  remove(prefix: readonly unknown[]) {
+    if (prefix.length === 0) return;
+    let changed = false;
+    for (const [id, record] of this.entries) {
+      if (prefix.every((part, index) => record.key[index] === part)) {
+        this.entries.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.emit();
   }
 
   isStale(key: readonly unknown[]) {

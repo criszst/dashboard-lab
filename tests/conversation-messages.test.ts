@@ -11,7 +11,6 @@ import {
   findNewConversationDateKeys,
   getConversationHistoryViewState,
   groupConversationMessagesByDate,
-  loadAllConversationMessagePages,
   isArgumentationPlan,
   parseConversationText,
   searchConversationMessages,
@@ -174,27 +173,6 @@ test('refreshes the loaded cursor chain so incoming and Agent messages appear wi
   assert.deepEqual(calls, [undefined, 'new-boundary']);
   assert.equal(refreshed.length, 2);
   assert.deepEqual(mergeConversationMessagePages(refreshed).map(({ id }) => id), ['old-2', 'old-3', 'collaborator-new', 'agent-new']);
-});
-
-test('loads every older cursor page in order when completing the conversation history', async () => {
-  const calls: string[] = [];
-  const pages = await loadAllConversationMessagePages([
-    { items: [message('new', 'AGENT', 'Mais recente', '2026-10-08T16:40:00.000Z')], nextCursor: 'cursor-1' },
-  ], async (cursor) => {
-    calls.push(cursor);
-    return cursor === 'cursor-1'
-      ? { items: [message('middle', 'COLLABORATOR', 'Anterior', '2026-10-07T16:40:00.000Z')], nextCursor: 'cursor-2' }
-      : { items: [message('old', 'COLLABORATOR', 'Mais antiga', '2026-10-06T16:40:00.000Z')], nextCursor: null };
-  });
-  assert.deepEqual(calls, ['cursor-1', 'cursor-2']);
-  assert.equal(pages.length, 3);
-  assert.equal(pages.at(-1)?.nextCursor, null);
-});
-
-test('rejects a repeated cursor while loading complete conversation history', async () => {
-  await assert.rejects(loadAllConversationMessagePages([
-    { items: [], nextCursor: 'cursor-1' },
-  ], async () => ({ items: [], nextCursor: 'cursor-1' })), /paginação.*não avançou/u);
 });
 
 test('a delayed HTTP snapshot retains messages received while the refresh was in flight and deduplicates by id', () => {

@@ -45,6 +45,34 @@ test('cache is isolated by organization and clear removes session data', async (
   assert.equal(cache.getSnapshot<string>(['dashboard', 'org-a', 'team']).data, undefined);
 });
 
+test('cache removes only entries matching a prefix', async () => {
+  const cache = new DashboardDataCache();
+  const historyPrefix = ['dashboard', 'org-a', 'conversation-messages', 'member-a'] as const;
+  await cache.fetch([...historyPrefix, 'latest'], async () => 'latest');
+  await cache.fetch([...historyPrefix, 'older-cursor'], async () => 'older');
+  await cache.fetch(['dashboard', 'org-a', 'monitoring', 'activity'], async () => 'activity');
+  await cache.fetch(['dashboard', 'org-b', 'conversation-messages', 'member-a', 'latest'], async () => 'other organization');
+
+  cache.remove(historyPrefix);
+
+  assert.equal(cache.getSnapshot<string>([...historyPrefix, 'latest']).data, undefined);
+  assert.equal(cache.getSnapshot<string>([...historyPrefix, 'older-cursor']).data, undefined);
+  assert.equal(cache.getSnapshot<string>(['dashboard', 'org-a', 'monitoring', 'activity']).data, 'activity');
+  assert.equal(cache.getSnapshot<string>(['dashboard', 'org-b', 'conversation-messages', 'member-a', 'latest']).data, 'other organization');
+});
+
+test('an in-flight response does not repopulate entries removed by prefix', async () => {
+  const cache = new DashboardDataCache();
+  const key = ['dashboard', 'org-a', 'conversation-messages', 'member-a', 'latest'] as const;
+  let finish!: (value: string) => void;
+  const request = cache.fetch(key, () => new Promise<string>((resolve) => { finish = resolve; }));
+
+  cache.remove(['dashboard', 'org-a', 'conversation-messages', 'member-a']);
+  finish('late response');
+  assert.equal(await request, 'late response');
+  assert.equal(cache.getSnapshot<string>(key).data, undefined);
+});
+
 test('an invalidation during an in-flight request triggers one trailing refresh', async () => {
   const cache = new DashboardDataCache();
   const key = ['dashboard', 'org-a', 'overview', 'plans', '7d'] as const;

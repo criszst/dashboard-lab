@@ -271,7 +271,9 @@ test('the history dialog requests only membership scoped pages and closes throug
   assert.match(source, /ConversationHistoryDialogSession key=\{JSON\.stringify\(\[props\.organizationId, props\.membershipId\]\)\}/);
   assert.match(source, /listConversationMessages\(accessToken, organizationId, membershipId, \{ limit: 50/);
   assert.match(source, /dashboardKeys\.conversationMessages\(organizationId, membershipId, cursor\)/);
-  assert.match(source, /loadAllConversationMessagePages\(pagesRef\.current/);
+  assert.doesNotMatch(source, /automaticBackfillStartedRef|loadAllConversationMessagePages/);
+  assert.match(source, /onLoadOlder=\{\(\) => void loadOlder\(\)\}/);
+  assert.match(source, /dashboardDataCache\.remove\(dashboardKeys\.conversationMessages\(organizationId, membershipId\)\.slice\(0, 4\)\)/);
   assert.match(source, /new IntersectionObserver/);
   assert.match(source, /rootMargin: '320px 0px'/);
   assert.match(source, /<DashboardModal[\s\S]*variant="wide"/);

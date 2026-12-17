@@ -42,26 +42,6 @@ export async function refreshConversationMessagePages(
   return refreshed;
 }
 
-export async function loadAllConversationMessagePages(
-  loadedPages: readonly ConversationMessagePage[],
-  loadPage: (cursor: string) => Promise<ConversationMessagePage>,
-  maxPages = 500,
-): Promise<ConversationMessagePage[]> {
-  const pages = [...loadedPages];
-  const seenCursors = new Set<string>();
-  let cursor = pages.at(-1)?.nextCursor ?? null;
-  while (cursor) {
-    if (seenCursors.has(cursor) || pages.length >= maxPages) {
-      throw new Error('A paginação do histórico de conversas não avançou.');
-    }
-    seenCursors.add(cursor);
-    const page = await loadPage(cursor);
-    pages.push(page);
-    cursor = page.nextCursor;
-  }
-  return pages;
-}
-
 /** Preserve append-only messages that arrived while a snapshot request was in flight. */
 export function reconcileRefreshedConversationPages(
   snapshotPages: readonly ConversationMessagePage[],

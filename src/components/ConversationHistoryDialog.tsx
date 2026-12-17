@@ -20,7 +20,6 @@ import {
   isConversationTimelineAwayFromLatest,
   isArgumentationPlan,
   findNewConversationDateKeys,
-  loadAllConversationMessagePages,
   mergeConversationMessagePages,
   orderConversationDateGroupsForNavigation,
   parseConversationText,
@@ -492,7 +491,7 @@ export function ConversationHistoryPanel({
               <div className="mb-5 flex min-h-10 flex-col items-center justify-center gap-2">
                 <button type="button" onClick={onLoadOlder} disabled={loadingOlder} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:border-emerald-200 hover:bg-emerald-50/70 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-wait disabled:opacity-60">
                   {loadingOlder ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Clock3 className="h-4 w-4" aria-hidden="true" />}
-            {loadingOlder ? 'Carregando histórico completo…' : 'Carregar histórico completo'}
+            {loadingOlder ? 'Carregando mensagens anteriores…' : 'Carregar mensagens anteriores'}
                 </button>
                 {paginationError && <p role="alert" className="text-xs text-rose-700">Não foi possível carregar mensagens anteriores. <button type="button" onClick={onLoadOlder} className="font-bold underline">Tentar novamente</button></p>}
               </div>
@@ -624,7 +623,6 @@ function ConversationHistoryDialogSession({ accessToken, organizationId, members
   const timelineRef = useRef<HTMLDivElement>(null);
   const preserveScrollRef = useRef<{ top: number; height: number } | null>(null);
   const followNewestRef = useRef(false);
-  const automaticBackfillStartedRef = useRef(false);
   const pagesRef = useRef(pages);
   const refreshGenerationRef = useRef(0);
   const historyRefreshInFlightRef = useRef(false);
@@ -667,12 +665,6 @@ function ConversationHistoryDialogSession({ accessToken, organizationId, members
     });
     return () => { cancelled = true; };
   }, [accessToken, organizationId, membershipId, firstKey, retryCount]);
-
-  useEffect(() => {
-    if (loading || loadError || pages.length === 0 || automaticBackfillStartedRef.current) return;
-    automaticBackfillStartedRef.current = true;
-    if (cursor) void loadOlder(true);
-  }, [cursor, loadError, loading, pages.length]);
 
   useEffect(() => {
     if (refreshSignalKey === lastRefreshSignalRef.current) return undefined;
@@ -765,32 +757,20 @@ function ConversationHistoryDialogSession({ accessToken, organizationId, members
     setConversationHistoryViewState(organizationId, membershipId, { dateKey: activeDateKey, search: searchValue });
   }, [activeDateKey, membershipId, organizationId, searchValue]);
 
-  async function loadOlder(loadAllPages = false) {
+  async function loadOlder() {
     if (!cursor || loadingOlder) return;
     setLoadingOlder(true);
     setPaginationError(false);
     try {
-      if (loadAllPages) {
-        const allPages = await loadAllConversationMessagePages(pagesRef.current, (pageCursor) => {
-          const pageKey = dashboardKeys.conversationMessages(organizationId, membershipId, pageCursor);
-          return dashboardDataCache.fetch(pageKey,
-            () => listConversationMessages(accessToken, organizationId, membershipId, { limit: 50, cursor: pageCursor }));
-        });
-        const timeline = timelineRef.current;
-        if (timeline) preserveScrollRef.current = { top: timeline.scrollTop, height: timeline.scrollHeight };
-        pagesRef.current = allPages;
-        setPages(allPages);
-      } else {
-        const pageKey = dashboardKeys.conversationMessages(organizationId, membershipId, cursor);
-        const page = await dashboardDataCache.fetch(
-          pageKey,
-          () => listConversationMessages(accessToken, organizationId, membershipId, { limit: 50, cursor }),
-        );
-        const timeline = timelineRef.current;
-        if (timeline) preserveScrollRef.current = { top: timeline.scrollTop, height: timeline.scrollHeight };
-        pagesRef.current = [...pagesRef.current, page];
-        setPages(pagesRef.current);
-      }
+      const pageKey = dashboardKeys.conversationMessages(organizationId, membershipId, cursor);
+      const page = await dashboardDataCache.fetch(
+        pageKey,
+        () => listConversationMessages(accessToken, organizationId, membershipId, { limit: 50, cursor }),
+      );
+      const timeline = timelineRef.current;
+      if (timeline) preserveScrollRef.current = { top: timeline.scrollTop, height: timeline.scrollHeight };
+      pagesRef.current = [...pagesRef.current, page];
+      setPages(pagesRef.current);
     } catch {
       preserveScrollRef.current = null;
       setPaginationError(true);
@@ -817,7 +797,12 @@ function ConversationHistoryDialogSession({ accessToken, organizationId, members
     setSearchValue(value);
   }
 
-  return <DashboardModal dialogId="conversation-history-dialog" titleId="conversation-history-title" onClose={onClose} variant="wide">
+  const closeHistory = useCallback(() => {
+    dashboardDataCache.remove(dashboardKeys.conversationMessages(organizationId, membershipId).slice(0, 4));
+    onClose();
+  }, [membershipId, onClose, organizationId]);
+
+  return <DashboardModal dialogId="conversation-history-dialog" titleId="conversation-history-title" onClose={closeHistory} variant="wide">
     <ConversationHistoryPanel
       accessToken={accessToken}
       organizationId={organizationId}
@@ -829,12 +814,12 @@ function ConversationHistoryDialogSession({ accessToken, organizationId, members
       loadingOlder={loadingOlder}
       paginationError={paginationError ? 'failed' : null}
       onRetry={() => setRetryCount((count) => count + 1)}
-      onLoadOlder={() => void loadOlder(true)}
+      onLoadOlder={() => void loadOlder()}
       onJumpToDate={jumpToDate}
       searchValue={searchValue}
       onSearchChange={changeSearch}
       hasIncompleteHistory={cursor !== null}
-      onClose={onClose}
+      onClose={closeHistory}
       onRefresh={requestRefresh}
       refreshing={historyRefreshing}
       activeDateKey={activeDateKey}
